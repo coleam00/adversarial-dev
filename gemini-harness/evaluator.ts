@@ -1,8 +1,8 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Tool } from "@google/genai";
-import { readFile, readdir } from "fs/promises";
+import { readFile, readdir, realpath } from "fs/promises";
 import { execFileSync } from "child_process";
-import { resolve, relative } from "path";
+import { resolve } from "path";
 import { EVALUATOR_SYSTEM_PROMPT } from "../shared/prompts.ts";
 import { GEMINI_MODEL, GEMINI_API_KEY } from "../shared/config.ts";
 import { log, logError } from "../shared/logger.ts";
@@ -100,40 +100,52 @@ Examine the application in the \`app/\` directory. Read the code, run it if poss
 
         if (callName === "readFile") {
           const filePath = resolve(workDir, callArgs.path ?? "");
-          if (!filePath.startsWith(resolve(workDir))) {
-            result = "Error: path outside workspace";
-          } else {
-            try {
-              result = await readFile(filePath, "utf-8");
-            } catch (err) {
-              result = `Error reading file: ${err instanceof Error ? err.message : String(err)}`;
+          try {
+            const real = await realpath(filePath);
+            if (!real.startsWith(await realpath(workDir))) {
+              result = "Error: path outside workspace";
+            } else {
+              result = await readFile(real, "utf-8");
             }
+          } catch (err) {
+            result = `Error reading file: ${err instanceof Error ? err.message : String(err)}`;
           }
         } else if (callName === "runCommand") {
-          const ALLOWED_CMDS = ["node", "npm", "npx", "bun", "bunx", "ls", "cat", "find", "grep", "head", "tail", "wc", "diff", "git", "tsc"];
+          const ALLOWED_CMDS = ["bun", "bunx", "node", "npm", "npx", "tsc", "git", "ls", "cat", "find", "grep", "head", "tail", "wc", "diff"];
           const command = callArgs.command ?? "";
           const parts = command.trim().split(/\s+/);
           const bin = parts[0] ?? "";
           if (!ALLOWED_CMDS.includes(bin)) {
             result = `Error: command '${bin}' not allowed. Allowed: ${ALLOWED_CMDS.join(", ")}`;
           } else {
-            try {
-              result = execFileSync(bin, parts.slice(1), { cwd: workDir, timeout: 30000 }).toString();
-            } catch (err) {
-              result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
+            // Reject args that reference absolute paths outside workspace
+            const resolvedWorkDir = resolve(workDir);
+            const hasEscape = parts.slice(1).some(arg => {
+              if (arg.startsWith("/")) return !arg.startsWith(resolvedWorkDir);
+              return false;
+            });
+            if (hasEscape) {
+              result = "Error: command arguments reference paths outside workspace";
+            } else {
+              try {
+                result = execFileSync(bin, parts.slice(1), { cwd: workDir, timeout: 30000 }).toString();
+              } catch (err) {
+                result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
+              }
             }
           }
         } else if (callName === "listFiles") {
           const dirPath = resolve(workDir, callArgs.path ?? ".");
-          if (!dirPath.startsWith(resolve(workDir))) {
-            result = "Error: path outside workspace";
-          } else {
-            try {
-              const entries = await readdir(dirPath, { recursive: true });
+          try {
+            const real = await realpath(dirPath);
+            if (!real.startsWith(await realpath(workDir))) {
+              result = "Error: path outside workspace";
+            } else {
+              const entries = await readdir(real, { recursive: true });
               result = entries.slice(0, 50).join("\n");
-            } catch (err) {
-              result = `Error listing files: ${err instanceof Error ? err.message : String(err)}`;
             }
+          } catch (err) {
+            result = `Error listing files: ${err instanceof Error ? err.message : String(err)}`;
           }
         } else {
           result = `Unknown tool: ${callName}`;
@@ -206,7 +218,7 @@ function parseEvalResult(
   for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate) as EvalResult;
-      if (parsed.feedback && Array.isArray(parsed.feedback)) {
+      if (parsed.feedback && Array.isArray(parsed.feedback) && parsed.feedback.length > 0) {
         parsed.passed = parsed.feedback.every((f) => f.score >= passThreshold);
         return parsed;
       }

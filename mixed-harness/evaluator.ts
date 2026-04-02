@@ -90,7 +90,7 @@ function parseEvalResult(
   for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate) as EvalResult;
-      if (parsed.feedback && Array.isArray(parsed.feedback)) {
+      if (parsed.feedback && Array.isArray(parsed.feedback) && parsed.feedback.length > 0) {
         parsed.passed = parsed.feedback.every((f) => f.score >= passThreshold);
         return parsed;
       }

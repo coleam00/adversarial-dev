@@ -161,6 +161,7 @@ class ConversationLogger {
    * Export as JSONL for programmatic analysis.
    */
   toJsonl(): string {
+    if (this.entries.length === 0) return "";
     return this.entries.map(e => JSON.stringify(e)).join("\n") + "\n";
   }
 
