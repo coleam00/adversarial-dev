@@ -10,7 +10,6 @@ import {
   writeSpec,
   readSpec,
   writeContract,
-  readContract,
   writeFeedback,
   writeProgress,
 } from "../shared/files.ts";
@@ -87,7 +86,22 @@ export async function runHarness(config: HarnessConfig): Promise<HarnessResult> 
     await writeProgress(config.workDir, progress);
 
     log("HARNESS", "Negotiating sprint contract...");
-    const contract = await negotiateContract(config.workDir, spec, sprint);
+    let contract: SprintContract;
+    let negotiationAttempts = 0;
+    const maxNegotiationAttempts = 2;
+    while (true) {
+      try {
+        contract = await negotiateContract(config.workDir, spec, sprint);
+        break;
+      } catch (e) {
+        negotiationAttempts++;
+        if (negotiationAttempts >= maxNegotiationAttempts) {
+          logError("HARNESS", `Contract negotiation failed after ${negotiationAttempts} attempts: ${e}`);
+          throw e;
+        }
+        log("HARNESS", `Contract negotiation produced invalid output, retrying (${negotiationAttempts}/${maxNegotiationAttempts})...`);
+      }
+    }
     await writeContract(config.workDir, contract);
     log("HARNESS", `Contract agreed: ${contract.criteria.length} criteria for ${contract.features.length} features`);
 
@@ -121,6 +135,28 @@ export async function runHarness(config: HarnessConfig): Promise<HarnessResult> 
 
       if (retry < config.maxRetriesPerSprint) {
         log("HARNESS", `Sprint ${sprint} failed attempt ${attempts}, retrying...`);
+
+        // Check if we should renegotiate criteria
+          if (retry >= 1 && lastEval && lastEval.feedback.length > 0) {
+            const avgScore = lastEval.feedback.reduce((sum, f) => sum + f.score, 0) / lastEval.feedback.length;
+            const allFailing = lastEval.feedback.every(f => f.score < (contract.criteria.find(c => c.name === f.criterion)?.threshold ?? 7));
+
+            // Renegotiate if average score is very low or all criteria are failing
+            if (allFailing || avgScore < 4) {
+              if (allFailing) {
+                log("HARNESS", `All criteria failing (avg score: ${avgScore.toFixed(1)}), renegotiating contract...`);
+              } else {
+                log("HARNESS", `Low average score (${avgScore.toFixed(1)}), renegotiating contract...`);
+              }
+              try {
+                contract = await negotiateContract(config.workDir, spec, sprint);
+                await writeContract(config.workDir, contract);
+                log("HARNESS", `Renegotiated contract: ${contract.criteria.length} criteria for ${contract.features.length} features`);
+              } catch (e) {
+                logError("HARNESS", `Renegotiation failed, continuing with current contract: ${e}`);
+              }
+            }
+        }
       } else {
         logError("HARNESS", `Sprint ${sprint} FAILED after ${attempts} attempts`);
       }
@@ -161,60 +197,97 @@ async function negotiateContract(
   spec: string,
   sprintNumber: number,
 ): Promise<SprintContract> {
-  // Generator proposes contract
-  const proposalPrompt = `## Product Spec\n\n${spec}\n\n## Sprint Number: ${sprintNumber}\n\nPropose a sprint contract for this sprint.`;
-
-  const proposalOptions: Options = {
-    cwd: workDir,
-    systemPrompt: CONTRACT_NEGOTIATION_GENERATOR_PROMPT,
-    permissionMode: "bypassPermissions",
-    allowDangerouslySkipPermissions: true,
-    tools: ["Read"],
-    model: CLAUDE_MODEL,
-    maxTurns: 10,
-    persistSession: false,
-  };
-
+  const maxRounds = 3;
+  let round = 0;
   let proposalText = "";
-  for await (const msg of query({ prompt: proposalPrompt, options: proposalOptions })) {
-    if (msg.type === "assistant") {
-      const message = msg as { message: { content: Array<{ type: string; text?: string }> } };
-      for (const block of message.message.content) {
-        if (block.type === "text" && block.text) {
-          proposalText += block.text;
-        }
-      }
-    }
-  }
-
-  // Evaluator reviews contract
-  const reviewPrompt = `## Proposed Sprint Contract\n\n${proposalText}\n\nReview this contract.`;
-
-  const reviewOptions: Options = {
-    cwd: workDir,
-    systemPrompt: CONTRACT_NEGOTIATION_EVALUATOR_PROMPT,
-    permissionMode: "bypassPermissions",
-    allowDangerouslySkipPermissions: true,
-    tools: ["Read"],
-    model: CLAUDE_MODEL,
-    maxTurns: 10,
-    persistSession: false,
-  };
-
   let reviewText = "";
-  for await (const msg of query({ prompt: reviewPrompt, options: reviewOptions })) {
-    if (msg.type === "assistant") {
-      const message = msg as { message: { content: Array<{ type: string; text?: string }> } };
-      for (const block of message.message.content) {
-        if (block.type === "text" && block.text) {
-          reviewText += block.text;
+  let approved = false;
+
+  while (round < maxRounds && !approved) {
+    round++;
+    log("HARNESS", `Contract negotiation round ${round}/${maxRounds}`);
+
+    // Generator proposes or counter-proposes
+    let generatorPrompt: string;
+    if (round === 1) {
+      // First round: initial proposal
+      generatorPrompt = `## Product Spec\n\n${spec}\n\n## Sprint Number: ${sprintNumber}\n\nPropose a sprint contract for this sprint.`;
+    } else {
+      // Subsequent rounds: counter-propose based on evaluator feedback
+      generatorPrompt = `## Product Spec\n\n${spec}\n\n## Sprint Number: ${sprintNumber}\n\n## Evaluator Feedback\n\nThe evaluator reviewed the contract and provided this feedback:\n\n${reviewText}\n\nPlease revise the contract based on this feedback. If the evaluator approved, output "APPROVED". Otherwise, output a revised contract.`;
+    }
+
+    const proposalOptions: Options = {
+      cwd: workDir,
+      systemPrompt: CONTRACT_NEGOTIATION_GENERATOR_PROMPT,
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      tools: ["Read"],
+      model: CLAUDE_MODEL,
+      maxTurns: 10,
+      persistSession: false,
+    };
+
+    proposalText = "";
+    for await (const msg of query({ prompt: generatorPrompt, options: proposalOptions })) {
+      if (msg.type === "assistant") {
+        const message = msg as { message: { content: Array<{ type: string; text?: string }> } };
+        for (const block of message.message.content) {
+          if (block.type === "text" && block.text) {
+            proposalText += block.text;
+          }
         }
       }
     }
+
+    // Check if generator approved (only in subsequent rounds)
+    if (round > 1 && proposalText.trim() === "APPROVED") {
+      approved = true;
+      log("HARNESS", "Generator accepted evaluator revisions, contract finalized");
+      break;
+    }
+
+    // Evaluator reviews contract
+    const reviewPrompt = `## Proposed Sprint Contract\n\n${proposalText}\n\nReview this contract.`;
+
+    const reviewOptions: Options = {
+      cwd: workDir,
+      systemPrompt: CONTRACT_NEGOTIATION_EVALUATOR_PROMPT,
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      tools: ["Read"],
+      model: CLAUDE_MODEL,
+      maxTurns: 10,
+      persistSession: false,
+    };
+
+    reviewText = "";
+    for await (const msg of query({ prompt: reviewPrompt, options: reviewOptions })) {
+      if (msg.type === "assistant") {
+        const message = msg as { message: { content: Array<{ type: string; text?: string }> } };
+        for (const block of message.message.content) {
+          if (block.type === "text" && block.text) {
+            reviewText += block.text;
+          }
+        }
+      }
+    }
+
+    // Check if evaluator approved
+    if (reviewText.trim().toUpperCase().startsWith("APPROVED")) {
+      approved = true;
+      log("HARNESS", `Contract approved by evaluator in round ${round}`);
+      break;
+    }
+
+    // If not approved and we have reached max rounds, take evaluator version as final
+    if (round >= maxRounds) {
+      log("HARNESS", `Max negotiation rounds (${maxRounds}) reached, using evaluator version`);
+    }
   }
 
-  // Parse the final contract (either the proposal if approved, or the revised version)
-  const contractSource = reviewText.trim() === "APPROVED" ? proposalText : reviewText;
+  // Parse the final contract (either proposal if approved, or evaluator version)
+  const contractSource = reviewText.trim().toUpperCase().startsWith("APPROVED") ? proposalText : reviewText;
   return parseContract(contractSource, sprintNumber);
 }
 
@@ -241,28 +314,5 @@ function parseContract(text: string, sprintNumber: number): SprintContract {
     }
   }
 
-  {
-    logError("HARNESS", "Failed to parse contract JSON, creating default");
-    return {
-      sprintNumber,
-      features: [`Sprint ${sprintNumber} features`],
-      criteria: [
-        {
-          name: "basic_functionality",
-          description: "Core features for this sprint are implemented and working",
-          threshold: 7,
-        },
-        {
-          name: "code_quality",
-          description: "Code is clean, well-structured, and follows best practices",
-          threshold: 7,
-        },
-        {
-          name: "error_handling",
-          description: "Errors are handled gracefully with appropriate user feedback",
-          threshold: 7,
-        },
-      ],
-    };
-  }
+  throw new Error(`Contract negotiation produced unparseable output. Raw text: ${text.slice(0, 200)}`);
 }
