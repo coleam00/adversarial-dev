@@ -111,24 +111,41 @@ Examine the application in the \`app/\` directory. Read the code, run it if poss
             result = `Error reading file: ${err instanceof Error ? err.message : String(err)}`;
           }
         } else if (callName === "runCommand") {
-          const ALLOWED_CMDS = ["bun", "bunx", "node", "npm", "npx", "tsc", "git", "ls", "cat", "find", "grep", "head", "tail", "wc", "diff"];
+          // Read-only commands safe for evaluation. No code execution (node/bun/npm).
+          const ALLOWED_CMDS = ["ls", "cat", "grep", "head", "tail", "wc", "diff", "find", "tsc"];
+          const GIT_READ_ONLY = ["log", "status", "diff", "show", "ls-files", "rev-parse"];
           const command = callArgs.command ?? "";
           const parts = command.trim().split(/\s+/);
           const bin = parts[0] ?? "";
-          if (!ALLOWED_CMDS.includes(bin)) {
-            result = `Error: command '${bin}' not allowed. Allowed: ${ALLOWED_CMDS.join(", ")}`;
+          const args = parts.slice(1);
+
+          // Special handling for git: only allow read-only subcommands
+          if (bin === "git") {
+            const subCmd = args[0] ?? "";
+            if (!GIT_READ_ONLY.includes(subCmd)) {
+              result = `Error: git subcommand '${subCmd}' not allowed. Allowed: ${GIT_READ_ONLY.join(", ")}`;
+            } else {
+              try {
+                result = execFileSync("git", args, { cwd: workDir, timeout: 30000 }).toString();
+              } catch (err) {
+                result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
+              }
+            }
+          } else if (!ALLOWED_CMDS.includes(bin)) {
+            result = `Error: command '${bin}' not allowed. Allowed: git, ${ALLOWED_CMDS.join(", ")}`;
           } else {
-            // Reject args that reference absolute paths outside workspace
+            // Block dangerous flags: find -exec/-execdir, and absolute paths outside workspace
+            const BLOCKED_FLAGS = ["-exec", "-execdir", "-delete", "-fls", "-fprint"];
             const resolvedWorkDir = resolve(workDir);
-            const hasEscape = parts.slice(1).some(arg => {
-              if (arg.startsWith("/")) return !arg.startsWith(resolvedWorkDir);
-              return false;
-            });
-            if (hasEscape) {
+            const hasDangerousFlag = args.some(a => BLOCKED_FLAGS.includes(a));
+            const hasEscape = args.some(a => a.startsWith("/") && !a.startsWith(resolvedWorkDir));
+            if (hasDangerousFlag) {
+              result = "Error: dangerous flag detected (e.g. -exec). Not allowed in sandbox.";
+            } else if (hasEscape) {
               result = "Error: command arguments reference paths outside workspace";
             } else {
               try {
-                result = execFileSync(bin, parts.slice(1), { cwd: workDir, timeout: 30000 }).toString();
+                result = execFileSync(bin, args, { cwd: workDir, timeout: 30000 }).toString();
               } catch (err) {
                 result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
               }

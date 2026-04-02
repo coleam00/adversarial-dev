@@ -20,7 +20,7 @@ export async function runGenerator(
 
   if (previousFeedback) {
     prompt += `\n\n## Evaluation Feedback (MUST ADDRESS)\n\n${JSON.stringify(previousFeedback, null, 2)}`;
-    prompt += `\n\nThe previous attempt failed evaluation by the Codex evaluator. Address every issue in the feedback above.`;
+    prompt += `\n\nThe previous attempt failed evaluation. Address every issue in the feedback above.`;
   } else {
     prompt += `\n\nImplement the features listed in this sprint contract. Work in the \`app/\` directory.`;
   }

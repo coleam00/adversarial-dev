@@ -10,7 +10,6 @@ import {
   writeSpec,
   readSpec,
   writeContract,
-  readContract,
   writeFeedback,
   writeProgress,
 } from "../shared/files.ts";

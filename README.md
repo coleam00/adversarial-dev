@@ -51,8 +51,21 @@ bun run claude-harness/index.ts --file prompt.md
 ```bash
 bun run codex-harness/index.ts "Build a personal task manager with a REST API, interactive dashboard with charts, task categories, priority levels, due dates, and search functionality"
 ```
-
 Both harnesses write their output to `workspace/claude/` and `workspace/codex/` respectively. The built application lives in `workspace/{sdk}/app/`.
+
+### Run the Mixed Harness (Claude generates, GPT-5.4 evaluates)
+
+```bash
+bun run mixed-harness/index.ts "Build a REST API with authentication"
+```
+
+### Run the Gemini Harness (Claude generates, Gemini 3.1 Pro evaluates)
+
+```bash
+GEMINI_API_KEY=your-key bun run gemini-harness/index.ts --file prompt.md
+```
+
+Mixed and Gemini harnesses write to `workspace/mixed/` and `workspace/gemini/` respectively. Set `HARNESS_LOG_DIR` to customize where conversation logs are saved (defaults to `./logs`).
 
 ## Configuration
 
@@ -63,7 +76,7 @@ Defaults are in `shared/config.ts`:
 | `maxSprints` | 10 | Maximum number of sprints |
 | `maxRetriesPerSprint` | 3 | Max evaluation retries before failing a sprint |
 | `passThreshold` | 7 | Minimum score (out of 10) for each criterion |
-| `CLAUDE_MODEL` | `claude-sonnet-4-6` | Model for Claude harness |
+| `CLAUDE_MODEL` | `claude-opus-4-6` | Model for Claude harness |
 | `CODEX_MODEL` | `gpt-5.4` | Model for Codex harness |
 
 ## How It Works
@@ -180,9 +193,18 @@ adversarial-dev/
 │   ├── planner.ts       # Planner agent
 │   ├── generator.ts     # Generator agent
 │   └── evaluator.ts     # Evaluator agent
+├── mixed-harness/      # Claude generator + Codex GPT-5.4 evaluator
+│   ├── index.ts, harness.ts, planner.ts, generator.ts, evaluator.ts
+├── gemini-harness/     # Claude generator + Gemini 3.1 Pro evaluator (sandboxed tools)
+│   ├── index.ts, harness.ts, planner.ts, generator.ts, evaluator.ts
+├── tests/              # Test suites (29 tests)
+│   ├── mixed-harness.test.ts
+│   └── conversation-logger.test.ts
 └── workspace/           # Runtime output (gitignored)
-    ├── claude/          # Claude harness working directory
-    └── codex/           # Codex harness working directory
+    ├── claude/
+    ├── codex/
+    ├── mixed/
+    └── gemini/
 ```
 
 Both harnesses share the same prompts, types, and orchestration flow. The only differences are the SDK-specific agent implementations -- `query()` async generators for Claude, `Codex` threads for Codex.
