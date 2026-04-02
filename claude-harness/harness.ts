@@ -138,21 +138,25 @@ export async function runHarness(config: HarnessConfig): Promise<HarnessResult> 
         log("HARNESS", `Sprint ${sprint} failed attempt ${attempts}, retrying...`);
 
         // Check if we should renegotiate criteria
-        if (retry >= 1 && lastEval) {
-          const avgScore = lastEval.feedback.reduce((sum, f) => sum + f.score, 0) / lastEval.feedback.length;
-          const allFailing = lastEval.feedback.every(f => f.score < (contract.criteria.find(c => c.name === f.criterion)?.threshold ?? 7));
+          if (retry >= 1 && lastEval && lastEval.feedback.length > 0) {
+            const avgScore = lastEval.feedback.reduce((sum, f) => sum + f.score, 0) / lastEval.feedback.length;
+            const allFailing = lastEval.feedback.every(f => f.score < (contract.criteria.find(c => c.name === f.criterion)?.threshold ?? 7));
 
-          // Renegotiate if average score is very low or all criteria are failing
-          if (avgScore < 4 || allFailing) {
-            log("HARNESS", `All criteria failing (avg score: ${avgScore.toFixed(1)}), renegotiating contract...`);
-            try {
-              contract = await negotiateContract(config.workDir, spec, sprint);
-              await writeContract(config.workDir, contract);
-              log("HARNESS", `Renegotiated contract: ${contract.criteria.length} criteria for ${contract.features.length} features`);
-            } catch (e) {
-              logError("HARNESS", `Renegotiation failed, continuing with current contract: ${e}`);
+            // Renegotiate if average score is very low or all criteria are failing
+            if (allFailing || avgScore < 4) {
+              if (allFailing) {
+                log("HARNESS", `All criteria failing (avg score: ${avgScore.toFixed(1)}), renegotiating contract...`);
+              } else {
+                log("HARNESS", `Low average score (${avgScore.toFixed(1)}), renegotiating contract...`);
+              }
+              try {
+                contract = await negotiateContract(config.workDir, spec, sprint);
+                await writeContract(config.workDir, contract);
+                log("HARNESS", `Renegotiated contract: ${contract.criteria.length} criteria for ${contract.features.length} features`);
+              } catch (e) {
+                logError("HARNESS", `Renegotiation failed, continuing with current contract: ${e}`);
+              }
             }
-          }
         }
       } else {
         logError("HARNESS", `Sprint ${sprint} FAILED after ${attempts} attempts`);
