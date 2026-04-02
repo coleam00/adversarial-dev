@@ -1,7 +1,7 @@
 import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { GENERATOR_SYSTEM_PROMPT } from "../shared/prompts.ts";
 import { CLAUDE_MODEL, CLAUDE_MAX_TURNS } from "../shared/config.ts";
-import { log, logError } from "../shared/logger.ts";
+import { log } from "../shared/logger.ts";
 import type { SprintContract, EvalResult } from "../shared/types.ts";
 import type { ConversationLogger } from "../shared/conversation-logger.ts";
 

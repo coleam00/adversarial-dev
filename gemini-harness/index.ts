@@ -30,7 +30,7 @@ const config = {
   ...DEFAULT_CONFIG,
   userPrompt,
   workDir: resolve("workspace/gemini"),
-  logDir: resolve(process.env.HARNESS_LOG_DIR || "../agent-brain-vault/Projects/brane-code/debates"),
+    logDir: resolve(process.env.HARNESS_LOG_DIR || "./logs"),
 };
 
 logDivider();

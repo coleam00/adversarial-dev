@@ -275,7 +275,7 @@ async function negotiateContract(
     }
 
     // Check if evaluator approved
-    if (reviewText.trim() === "APPROVED") {
+    if (reviewText.trim().toUpperCase().startsWith("APPROVED")) {
       approved = true;
       log("HARNESS", `Contract approved by evaluator in round ${round}`);
       break;
@@ -288,7 +288,7 @@ async function negotiateContract(
   }
 
   // Parse the final contract (either proposal if approved, or evaluator version)
-  const contractSource = reviewText.trim() === "APPROVED" ? proposalText : reviewText;
+  const contractSource = reviewText.trim().toUpperCase().startsWith("APPROVED") ? proposalText : reviewText;
   return parseContract(contractSource, sprintNumber);
 }
 

@@ -1,7 +1,8 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Tool } from "@google/genai";
-import { readFile } from "fs/promises";
-import { execSync } from "child_process";
+import { readFile, readdir } from "fs/promises";
+import { execFileSync } from "child_process";
+import { resolve, relative } from "path";
 import { EVALUATOR_SYSTEM_PROMPT } from "../shared/prompts.ts";
 import { GEMINI_MODEL, GEMINI_API_KEY } from "../shared/config.ts";
 import { log, logError } from "../shared/logger.ts";
@@ -97,34 +98,46 @@ Examine the application in the \`app/\` directory. Read the code, run it if poss
       log("EVALUATOR", `  Tool: ${callName}`);
       clog.toolCall("EVALUATOR", GEMINI_MODEL, callName, JSON.stringify(callArgs).slice(0, 500));
 
-      try {
         if (callName === "readFile") {
-          const filePath = callArgs.path ?? "";
-          try {
-            result = await readFile(filePath, "utf-8");
-          } catch (err) {
-            result = `Error reading file: ${err instanceof Error ? err.message : String(err)}`;
+          const filePath = resolve(workDir, callArgs.path ?? "");
+          if (!filePath.startsWith(resolve(workDir))) {
+            result = "Error: path outside workspace";
+          } else {
+            try {
+              result = await readFile(filePath, "utf-8");
+            } catch (err) {
+              result = `Error reading file: ${err instanceof Error ? err.message : String(err)}`;
+            }
           }
         } else if (callName === "runCommand") {
+          const ALLOWED_CMDS = ["node", "npm", "npx", "bun", "bunx", "ls", "cat", "find", "grep", "head", "tail", "wc", "diff", "git", "tsc"];
           const command = callArgs.command ?? "";
-          try {
-            result = execSync(command, { cwd: workDir, timeout: 30000 }).toString();
-          } catch (err) {
-            result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
+          const parts = command.trim().split(/\s+/);
+          const bin = parts[0] ?? "";
+          if (!ALLOWED_CMDS.includes(bin)) {
+            result = `Error: command '${bin}' not allowed. Allowed: ${ALLOWED_CMDS.join(", ")}`;
+          } else {
+            try {
+              result = execFileSync(bin, parts.slice(1), { cwd: workDir, timeout: 30000 }).toString();
+            } catch (err) {
+              result = `Command error: ${err instanceof Error ? err.message : String(err)}`;
+            }
           }
         } else if (callName === "listFiles") {
-          const dirPath = callArgs.path ?? ".";
-          try {
-            result = execSync(`find ${dirPath} -type f | head -50`, { cwd: workDir, timeout: 10000 }).toString();
-          } catch (err) {
-            result = `Error listing files: ${err instanceof Error ? err.message : String(err)}`;
+          const dirPath = resolve(workDir, callArgs.path ?? ".");
+          if (!dirPath.startsWith(resolve(workDir))) {
+            result = "Error: path outside workspace";
+          } else {
+            try {
+              const entries = await readdir(dirPath, { recursive: true });
+              result = entries.slice(0, 50).join("\n");
+            } catch (err) {
+              result = `Error listing files: ${err instanceof Error ? err.message : String(err)}`;
+            }
           }
         } else {
           result = `Unknown tool: ${callName}`;
         }
-      } catch (err) {
-        result = `Tool execution failed: ${err instanceof Error ? err.message : String(err)}`;
-      }
 
       clog.toolResult("EVALUATOR", GEMINI_MODEL, callName, result.slice(0, 500));
 
